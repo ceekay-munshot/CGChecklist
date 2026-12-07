@@ -75,16 +75,22 @@ export async function initCreditBudget(): Promise<void> {
   lastReadAt = Date.now();
 }
 
-/** Credits used so far this run (balance-based, else the local estimate). */
+/**
+ * Credits used so far this run: the larger of the balance-based figure (from the
+ * last successful balance read) and the local per-call estimate. Taking the max
+ * keeps the cap working if the balance API starts failing mid-run — the cached
+ * balance would otherwise freeze usage at its last reading.
+ */
 export async function creditsUsed(): Promise<number> {
+  let fromBalance = 0;
   if (startBalance !== null) {
     const now = await currentBalance();
-    if (now !== null) return Math.max(0, startBalance - now);
+    if (now !== null) fromBalance = Math.max(0, startBalance - now);
   }
-  return estimatedUse;
+  return Math.max(fromBalance, estimatedUse);
 }
 
-/** Record a local estimate for one Firecrawl call (fallback only). */
+/** Record a local estimate for one Firecrawl call (always tracked, see creditsUsed). */
 export function noteEstimatedCredits(n: number): void {
   if (n > 0) estimatedUse += n;
 }

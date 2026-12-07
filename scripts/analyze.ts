@@ -11,7 +11,7 @@ import { buildBeasChecklistWorkbook } from "@/lib/services/exports/beasChecklist
 import { preflight, activeModelId, activeRegion } from "@/lib/engine/llm";
 import { harvestCompany, type HarvestResult } from "./lib/harvest";
 import { answerFromFilings, type EngineAnswer } from "./lib/answer";
-import { backfillQuestion } from "./lib/backfill";
+import { backfillQuestion, isCapSkipped } from "./lib/backfill";
 import { buildCompanyFacts } from "./lib/facts";
 import { harvestRecentEvents } from "./lib/events";
 import { reviewRun } from "./lib/review";
@@ -145,6 +145,10 @@ async function main() {
         if (bf.available) {
           ans = bf;
           source = "Web research";
+        } else if (isCapSkipped(bf)) {
+          // Keep the "skipped (credit cap reached)" remark so the report shows
+          // the item was budget-limited, not a failed lookup.
+          ans = bf;
         }
       } catch (e) {
         console.warn(`  [${q.questionId}] backfill error: ${(e as Error).message}`);

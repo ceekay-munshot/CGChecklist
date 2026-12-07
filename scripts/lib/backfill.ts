@@ -89,13 +89,16 @@ const NOT_RETRIEVED: EngineAnswer = {
 
 // Returned once the run's Firecrawl credit cap is reached: the question is left
 // unanswered (score 0) rather than spending more credits, and says why.
-const SKIPPED_FOR_CAP: EngineAnswer = {
+export const SKIPPED_FOR_CAP: EngineAnswer = {
   excelAnswer: "Not retrieved — web research skipped (credit cap reached)",
   score: 0,
   verdict: "Unclear",
   available: false,
   source: "Not retrieved",
 };
+
+/** True for the answer returned when web research was skipped by the credit cap. */
+export const isCapSkipped = (a: EngineAnswer): boolean => a.excelAnswer === SKIPPED_FOR_CAP.excelAnswer;
 
 function webQuery(company: string, particulars: string): string {
   const q = particulars.replace(/\?/g, "").replace(/\s+/g, " ").trim();

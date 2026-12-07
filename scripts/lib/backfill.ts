@@ -7,6 +7,7 @@ import { MUNS_CHAT_API_URL, MUNS_CHAT_CONTEXT_EMAIL } from "@/lib/munsConfig";
 import { buildQuestionPrompt } from "@/lib/engine/questionPrompts";
 import { judgeEvidence, type EngineAnswer } from "./answer";
 import { firecrawlSearch, firecrawlConfigured } from "./firecrawl";
+import { budgetExhausted, noteSkipped } from "./creditBudget";
 
 const MUNS_LOOKBACK_YEARS = 15;
 
@@ -86,6 +87,19 @@ const NOT_RETRIEVED: EngineAnswer = {
   source: "Not retrieved",
 };
 
+// Returned once the run's Firecrawl credit cap is reached: the question is left
+// unanswered (score 0) rather than spending more credits, and says why.
+export const SKIPPED_FOR_CAP: EngineAnswer = {
+  excelAnswer: "Not retrieved — web research skipped (credit cap reached)",
+  score: 0,
+  verdict: "Unclear",
+  available: false,
+  source: "Not retrieved",
+};
+
+/** True for the answer returned when web research was skipped by the credit cap. */
+export const isCapSkipped = (a: EngineAnswer): boolean => a.excelAnswer === SKIPPED_FOR_CAP.excelAnswer;
+
 function webQuery(company: string, particulars: string): string {
   const q = particulars.replace(/\?/g, "").replace(/\s+/g, " ").trim();
   return `${company} ${q} India`.slice(0, 200);
@@ -108,6 +122,13 @@ export async function backfillQuestion(
   // consistent with the filing-sourced ones (same INR-mn figures, same board).
   const withFacts = (block: string) => (facts ? `${facts}\n\n---\n\n${block}` : block);
 
+  // Credit cap reached: skip all web research (Firecrawl AND the MUNS fallback,
+  // which can bill the same Firecrawl account) and let the run finish.
+  if (await budgetExhausted()) {
+    noteSkipped();
+    return SKIPPED_FOR_CAP;
+  }
+
   // 1) Firecrawl web search.
   if (firecrawlConfigured()) {
     const web = await firecrawlSearch(webQuery(company, particulars));
@@ -123,8 +144,12 @@ export async function backfillQuestion(
     }
   }
 
-  // 2) MUNS chat — last resort.
+  // 2) MUNS chat — last resort (skipped if step 1 used up the credit cap).
   if (process.env.MUNS_TOKEN?.trim()) {
+    if (await budgetExhausted()) {
+      noteSkipped();
+      return SKIPPED_FOR_CAP;
+    }
     try {
       const answer = await munsResearch(buildQuestionPrompt(questionId, particulars, company), ticker, company);
       if (answer.trim() && !answer.startsWith("[Error]")) {

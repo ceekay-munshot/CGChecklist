@@ -1,9 +1,9 @@
 name: analyze-metered
 
-# Same engine as analyze.yml (produces the Beas-format report), but wrapped with
-# an automatic Firecrawl credit meter + hard cap: it prints the credit balance
-# before/after (so the cost is visible with no one watching) and kills the run
-# if usage crosses CREDIT_CAP. Built for safely testing SME companies.
+# Same engine and credit cap as analyze.yml (which now also runs capped), kept
+# for manual runs. It prints the Firecrawl balance before/after; at CREDIT_CAP
+# web research stops but the run still finishes and writes the report. Only an
+# emergency brake at 2 x the cap kills the run.
 #
 # Actions -> analyze-metered -> Run workflow -> ticker, company, credit_cap.
 
@@ -17,9 +17,9 @@ on:
         description: "Company name (optional)"
         required: false
       credit_cap:
-        description: "Auto-kill the run if it uses more than this many credits"
+        description: "Firecrawl credit cap: web research stops at this many credits (report is still written)"
         required: false
-        default: "3000"
+        default: "1000"
 
 jobs:
   analyze:

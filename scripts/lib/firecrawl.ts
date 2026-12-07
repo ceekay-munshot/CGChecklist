@@ -19,6 +19,17 @@
 // The evidence block handed to the judge is built exactly as before (title +
 // url + page markdown, same caps), so answer quality is unchanged — only the
 // duplicate fetching of the same document is removed.
+//
+//   3) PDF RESULTS USE THE SNIPPET — Firecrawl bills a PDF per page, so scraping a
+//      300-page annual report costs ~300 credits, yet only its first
+//      PER_HIT_CHARS (usually the cover / contents) would reach the judge. The
+//      company's own annual report is already read for free by the harvest, so a
+//      PDF hit falls back to its search snippet instead of being scraped.
+//   4) CREDIT BUDGET — every search/scrape first checks the run's CREDIT_CAP
+//      (see creditBudget.ts); once the cap is reached, web lookups are skipped
+//      and the run finishes from the filings instead of being killed.
+
+import { budgetExhausted, noteEstimatedCredits } from "./creditBudget";
 
 const FIRECRAWL_BASE = "https://api.firecrawl.dev/v1";
 const SEARCH_TIMEOUT_MS = 30_000;
@@ -73,6 +84,8 @@ function hitsFrom(data: {
 async function searchHits(query: string): Promise<FcHit[]> {
   const key = apiKey();
   if (!key) return [];
+  if (await budgetExhausted()) return [];
+  noteEstimatedCredits(MAX_HITS);
   try {
     const res = await fetch(`${FIRECRAWL_BASE}/search`, {
       method: "POST",
@@ -99,6 +112,7 @@ async function scrapeUrl(url: string): Promise<string> {
   const p = (async () => {
     const key = apiKey();
     if (!key) return "";
+    if (await budgetExhausted()) return "";
     try {
       const res = await fetch(`${FIRECRAWL_BASE}/scrape`, {
         method: "POST",
@@ -108,9 +122,10 @@ async function scrapeUrl(url: string): Promise<string> {
       });
       if (!res.ok) return "";
       const data = (await res.json()) as {
-        data?: { markdown?: string };
+        data?: { markdown?: string; metadata?: { creditsUsed?: number } };
         markdown?: string;
       };
+      noteEstimatedCredits(data.data?.metadata?.creditsUsed ?? 1);
       return (data.data?.markdown ?? data.markdown ?? "").trim();
     } catch {
       return "";
@@ -119,6 +134,9 @@ async function scrapeUrl(url: string): Promise<string> {
   scrapeCache.set(url, p);
   return p;
 }
+
+// PDFs are billed per page by Firecrawl; skip scraping them (see note 3 above).
+const isPdfUrl = (url: string): boolean => /\.pdf($|[?#])/i.test(url);
 
 /**
  * Search the web and return the top results as one evidence block (title + url +
@@ -136,8 +154,8 @@ export async function firecrawlSearch(query: string): Promise<string> {
     hits.slice(0, MAX_HITS).map(async (h) => {
       const url = h.url as string;
       // Page text (cached across the run); fall back to the search snippet if the
-      // scrape returns nothing — the same fallback order as before.
-      const markdown = await scrapeUrl(url);
+      // scrape returns nothing, is over budget, or the hit is a PDF.
+      const markdown = isPdfUrl(url) ? "" : await scrapeUrl(url);
       const body = (markdown || h.description || h.snippet || "").trim().slice(0, PER_HIT_CHARS);
       return `SOURCE: ${h.title ?? ""} (${url})\n${body}`;
     }),

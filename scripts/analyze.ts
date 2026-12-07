@@ -11,10 +11,11 @@ import { buildBeasChecklistWorkbook } from "@/lib/services/exports/beasChecklist
 import { preflight, activeModelId, activeRegion } from "@/lib/engine/llm";
 import { harvestCompany, type HarvestResult } from "./lib/harvest";
 import { answerFromFilings, type EngineAnswer } from "./lib/answer";
-import { backfillQuestion } from "./lib/backfill";
+import { backfillQuestion, isCapSkipped } from "./lib/backfill";
 import { buildCompanyFacts } from "./lib/facts";
 import { harvestRecentEvents } from "./lib/events";
 import { reviewRun } from "./lib/review";
+import { initCreditBudget, creditCap, budgetSummary } from "./lib/creditBudget";
 
 const CONCURRENCY = Number(process.env.ANALYZE_CONCURRENCY) || 4;
 const OUT_DIR = "report-output";
@@ -80,6 +81,11 @@ async function main() {
     process.exit(1);
   }
 
+  // Firecrawl soft cap: once CREDIT_CAP credits are used, web research is
+  // skipped and the run still finishes and writes its report (never killed).
+  await initCreditBudget();
+  console.log(`Firecrawl credit cap: ${creditCap() || "none"} (web research stops at the cap; the report is still written)`);
+
   console.log("Harvesting Screener + annual report…");
   const harvest = await harvestCompany(ticker);
   const company = companyArg || harvest.name || ticker;
@@ -139,6 +145,10 @@ async function main() {
         if (bf.available) {
           ans = bf;
           source = "Web research";
+        } else if (isCapSkipped(bf)) {
+          // Keep the "skipped (credit cap reached)" remark so the report shows
+          // the item was budget-limited, not a failed lookup.
+          ans = bf;
         }
       } catch (e) {
         console.warn(`  [${q.questionId}] backfill error: ${(e as Error).message}`);
@@ -190,6 +200,7 @@ async function main() {
   const max = rows.reduce((s, r) => s + r.maxScore, 0);
   console.log(`\nCoverage: ${filled} from filings, ${backfilled} from web, ${missing} not retrieved.`);
   console.log(`Score: ${total.toFixed(2)} / ${max.toFixed(1)} (${((total / max) * 100).toFixed(1)}%)`);
+  console.log(await budgetSummary());
 
   mkdirSync(OUT_DIR, { recursive: true });
   const buffer = await buildBeasChecklistWorkbook({ rows, company });

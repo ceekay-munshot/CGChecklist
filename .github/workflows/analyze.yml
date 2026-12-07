@@ -4,6 +4,11 @@ name: analyze
 # report, answers all 51 questions from those filings (MUNS backfill for gaps),
 # and uploads the Beas-format Excel + a results JSON as an artifact.
 #
+# This is the workflow the dashboard's "Run new analysis" button dispatches. It
+# runs under a Firecrawl credit cap (default 1000): once the run has used that
+# many credits, web research stops but the run still FINISHES and the report is
+# still written — nothing is wasted. The credit balance before/after is printed.
+#
 # Actions → analyze → Run workflow → enter a ticker (e.g. CAPILLARY).
 
 on:
@@ -15,6 +20,10 @@ on:
       company:
         description: "Company name (optional — helps MUNS resolve the right entity)"
         required: false
+      credit_cap:
+        description: "Firecrawl credit cap: web research stops at this many credits (report is still written)"
+        required: false
+        default: "1000"
 
 jobs:
   analyze:
@@ -37,6 +46,8 @@ jobs:
       # Each question is now judged 3× for a stable consensus score, so cap the
       # question pool at 3 (→ ~9 concurrent Bedrock calls) to stay under rate limits.
       ANALYZE_CONCURRENCY: "3"
+      # Soft Firecrawl credit cap (dashboard dispatches omit it → 1000).
+      CREDIT_CAP: ${{ inputs.credit_cap || '1000' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -46,8 +57,8 @@ jobs:
         run: npm ci
       - name: Install Chromium for Playwright
         run: npx -y playwright@1.62.1 install --with-deps chromium
-      - name: Analyze
-        run: npx tsx --tsconfig tsconfig.json scripts/analyze.ts "${{ inputs.ticker }}" "${{ inputs.company }}"
+      - name: Analyze (credit-capped)
+        run: bash scripts/metered-run.sh "${{ inputs.ticker }}" "${{ inputs.company }}"
       # The dashboard reads this artifact directly (Worker → GitHub API, using the
       # same GITHUB_DISPATCH_TOKEN the Run button uses), so there's nothing to
       # publish here — just upload it under a stable, per-ticker name.

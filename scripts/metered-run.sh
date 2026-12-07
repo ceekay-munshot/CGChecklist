@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# Runs the governance engine (scripts/analyze.ts) with an AUTOMATIC Firecrawl
-# credit meter + hard cap — so credit usage is visible and self-limited with no
-# human watching:
+# Runs the governance engine (scripts/analyze.ts) with a Firecrawl credit meter:
 #   * prints the Firecrawl balance BEFORE and AFTER (the cost shows in the log),
-#   * polls during the run and KILLS it if usage crosses CREDIT_CAP.
+#   * the engine itself enforces CREDIT_CAP as a SOFT cap: once the run has used
+#     CREDIT_CAP credits it stops all web research but still FINISHES and writes
+#     the report (see scripts/lib/creditBudget.ts) — no output is wasted,
+#   * this wrapper only hard-kills as an EMERGENCY brake if usage somehow runs
+#     past EMERGENCY_CAP (default 2 x CREDIT_CAP). A killed run writes no report,
+#     so the kill is kept well above the soft cap and should never normally fire.
 #
 # Usage: metered-run.sh <TICKER> "<Company>"
-# Env: FIRECRAWL_API_KEY (for the credit check), CREDIT_CAP (default 3000),
-#      plus the engine's own secrets (same as analyze.yml).
+# Env: FIRECRAWL_API_KEY (for the credit check), CREDIT_CAP (default 1000),
+#      EMERGENCY_CAP (default 2 x CREDIT_CAP), plus the engine's own secrets.
 set -uo pipefail
 
 TICKER="${1:?ticker required}"; COMPANY="${2:-}"
-CAP="${CREDIT_CAP:-3000}"
+CAP="${CREDIT_CAP:-1000}"
+[[ "$CAP" =~ ^[0-9]+$ ]] || CAP=1000
+EMERGENCY="${EMERGENCY_CAP:-$(( CAP * 2 ))}"
+export CREDIT_CAP="$CAP"
 FC_KEY="${FIRECRAWL_API_KEY:-}"
 
 # Firecrawl team credit balance (integer) or empty if the API didn't cooperate.
@@ -29,21 +35,23 @@ except Exception:
 }
 
 BEFORE=$(remaining)
-echo "=== CREDIT METER: before = ${BEFORE:-unknown}  (auto-kill if usage > $CAP) ==="
+echo "=== CREDIT METER: before = ${BEFORE:-unknown}  (soft cap $CAP: web research stops, report still written; emergency kill > $EMERGENCY) ==="
 
 # Launch the engine in its own process group so we can stop the whole tree.
 setsid npx tsx --tsconfig tsconfig.json scripts/analyze.ts "$TICKER" "$COMPANY" &
 ENGINE=$!
 KILLED=0
 
+TICK=0
 while kill -0 "$ENGINE" 2>/dev/null; do
-  sleep 60
+  sleep 5; TICK=$(( TICK + 5 ))
+  (( TICK % 60 == 0 )) || continue   # read the balance once a minute
   CUR=$(remaining)
   if [[ -n "$BEFORE" && -n "$CUR" ]]; then
     USED=$(( BEFORE - CUR ))
     echo "=== CREDIT METER: used so far = $USED  (remaining $CUR) ==="
-    if (( USED > CAP )); then
-      echo "!!! CREDIT CAP $CAP EXCEEDED (used $USED) — killing the run to protect your credits !!!"
+    if (( USED > EMERGENCY )); then
+      echo "!!! EMERGENCY CAP $EMERGENCY EXCEEDED (used $USED) — killing the run to protect your credits !!!"
       kill -TERM -- "-$ENGINE" 2>/dev/null; pkill -f analyze.ts 2>/dev/null; KILLED=1; break
     fi
   fi
@@ -54,7 +62,7 @@ AFTER=$(remaining)
 if [[ -n "$BEFORE" && -n "$AFTER" ]]; then
   echo "=== CREDIT METER: before=$BEFORE  after=$AFTER  USED=$(( BEFORE - AFTER )) credits ==="
 else
-  echo "=== CREDIT METER: credit API unavailable (before=${BEFORE:-?} after=${AFTER:-?}); engine still ran, and the read-once engine is bounded by design ==="
+  echo "=== CREDIT METER: credit API unavailable (before=${BEFORE:-?} after=${AFTER:-?}); the engine's own estimate is printed above ==="
 fi
-(( KILLED == 1 )) && { echo "Run stopped by the credit cap."; exit 2; }
+(( KILLED == 1 )) && { echo "Run stopped by the emergency cap."; exit 2; }
 exit $STATUS

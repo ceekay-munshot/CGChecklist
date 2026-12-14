@@ -15,7 +15,7 @@
 // balance), so it also counts anything the MUNS backend spends on the same
 // account. If the balance API is unreachable, a local per-call estimate is used.
 
-const FIRECRAWL_BASE = "https://api.firecrawl.dev/v1";
+const FIRECRAWL_BASE = "https://api.firecrawl.dev/v2";
 const BALANCE_TTL_MS = 10_000; // re-read the balance at most every 10s
 
 const apiKey = (): string => process.env.FIRECRAWL_API_KEY?.trim() ?? "";
@@ -46,7 +46,7 @@ async function readBalance(): Promise<number | null> {
     type Balance = { remaining_credits?: number; remainingCredits?: number };
     const body = (await res.json()) as Balance & { data?: Balance };
     const d: Balance = body.data ?? body;
-    const v = d.remaining_credits ?? d.remainingCredits;
+    const v = d.remainingCredits ?? d.remaining_credits;
     return typeof v === "number" && Number.isFinite(v) ? v : null;
   } catch {
     return null;

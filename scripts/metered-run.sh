@@ -24,11 +24,11 @@ FC_KEY="${FIRECRAWL_API_KEY:-}"
 remaining() {
   [[ -z "$FC_KEY" ]] && { echo ""; return; }
   curl -s --max-time 20 -H "Authorization: Bearer $FC_KEY" \
-    "https://api.firecrawl.dev/v1/team/credit-usage" 2>/dev/null \
+    "https://api.firecrawl.dev/v2/team/credit-usage" 2>/dev/null \
   | python3 -c 'import sys,json
 try:
     d=json.load(sys.stdin); x=d.get("data",d) if isinstance(d,dict) else {}
-    v=x.get("remaining_credits", x.get("remainingCredits"))
+    v=x.get("remainingCredits", x.get("remaining_credits"))
     print(int(v) if v is not None else "")
 except Exception:
     print("")' 2>/dev/null
